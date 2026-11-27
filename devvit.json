@@ -1,0 +1,84 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "post-limits-dev",
+  "server": {
+    "dir": "dist/server",
+    "entry": "index.cjs"
+  },
+  "triggers": {
+    "onAppUpgrade": "/internal/triggers/on-app-upgrade",
+    "onPostSubmit": "/internal/triggers/on-post-submit"
+  },
+  "scheduler": {
+    "tasks": {
+      "check-posts": {
+        "endpoint": "/internal/scheduler/check-posts",
+        "cron": "* * * * *"
+      }
+    }
+  },
+  "menu": {
+    "items": [
+      {
+        "label": "Check post limits now",
+        "description": "Check recent posts against the karma and comment limits now, instead of at the next scheduled check.",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/check-posts"
+      },
+      {
+        "label": "Time post lookups (test)",
+        "description": "Temporary: measures how fast post lookups are, reading r/AskReddit. Changes nothing.",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/time-lookups"
+      }
+    ]
+  },
+  "settings": {
+    "subreddit": {
+      "gKarmaLimit": {
+        "type": "number",
+        "label": "Karma limit for general posts",
+        "helpText": "A post that reaches this score is removed, and its text is kept in a stickied comment. Leave empty or 0 for no limit."
+      },
+      "gCommLimit": {
+        "type": "number",
+        "label": "Comment limit for general posts",
+        "helpText": "A post that reaches this many comments, replies included, is removed the same way. Leave empty or 0 for no limit."
+      },
+      "startsW": {
+        "type": "string",
+        "label": "Throwaway username prefix",
+        "helpText": "Accounts whose names start with this, for example throwRA, get the throwaway limits below instead of the general ones. Leave empty to treat every account the same."
+      },
+      "sKarmaLimit": {
+        "type": "number",
+        "label": "Karma limit for posts from throwaway accounts",
+        "helpText": "Leave empty or 0 for no karma limit on throwaway posts."
+      },
+      "sCommLimit": {
+        "type": "number",
+        "label": "Comment limit for posts from throwaway accounts",
+        "helpText": "Leave empty or 0 for no comment limit on throwaway posts."
+      },
+      "skipStickied": {
+        "type": "boolean",
+        "label": "Ignore stickied posts",
+        "helpText": "When on, a stickied post such as a megathread is never removed, whatever its karma or comment count.",
+        "defaultValue": false
+      }
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch"
+  },
+  "permissions": {
+    "reddit": true,
+    "redis": true
+  },
+  "dev": {
+    "subreddit": "post_limits_dev_dev"
+  }
+}
