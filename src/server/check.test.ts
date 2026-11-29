@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import {
   checkPosts,
+  removalState,
   WINDOW_MS,
   type KeyValuePort,
   type Ports,
@@ -38,6 +39,7 @@ function post(id: string, overrides: Partial<PostView> = {}): PostView {
     comments: 0,
     body: 'text',
     removed: false,
+    deleted: false,
     stickied: false,
     ...overrides,
   };
@@ -119,10 +121,36 @@ test('a post at its limit gets a stickied comment, then is removed', async () =>
   assert.equal(h.store.values.has('check:lock'), false);
 });
 
-test('removed posts are left alone', async () => {
+test('a removed post is left alone, and limited once a moderator approves it', async () => {
+  // Held by a filter from the start, as AutoModerator would.
   const h = await harness([post('t3_a', { score: 500, removed: true })]);
   assert.equal((await checkPosts(h.ports)).removed, 0);
   assert.deepEqual(h.calls, []);
+  assert.deepEqual(await h.tracker.queue(), ['t3_a']);
+
+  h.reddit.set('t3_a', post('t3_a', { score: 500 }));
+  assert.equal((await checkPosts(h.ports)).removed, 1);
+});
+
+test('a post its author deleted is no longer watched', async () => {
+  const h = await harness([post('t3_a', { score: 500, deleted: true })]);
+  assert.equal((await checkPosts(h.ports)).removed, 0);
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(await h.tracker.queue(), []);
+});
+
+test('what Reddit reports about a post says whether it is removed or deleted', () => {
+  const up = { removed: false, deleted: false };
+  const removed = { removed: true, deleted: false };
+  assert.deepEqual(removalState(false, false, undefined), up);
+  assert.deepEqual(removalState(false, false, ''), up);
+  assert.deepEqual(removalState(true, false, undefined), removed);
+  assert.deepEqual(removalState(false, true, undefined), removed);
+  assert.deepEqual(removalState(false, false, 'automod_filtered'), removed);
+  assert.deepEqual(removalState(true, false, 'deleted'), {
+    removed: false,
+    deleted: true,
+  });
 });
 
 test('a stickied post is removed like any other unless the setting says to ignore it', async () => {
@@ -227,12 +255,8 @@ test('a run stops starting removals once its removal budget is spent', async () 
   assert.equal(h.store.values.has('check:lock'), false);
 });
 
-test('a checked post stays watched, and one that is removed is dropped', async () => {
-  const h = await harness([
-    post('t3_a'),
-    post('t3_b', { score: 100 }),
-    post('t3_c', { removed: true }),
-  ]);
+test('a checked post stays watched, and one the app removes is dropped', async () => {
+  const h = await harness([post('t3_a'), post('t3_b', { score: 100 })]);
   await checkPosts(h.ports);
   assert.deepEqual(await h.tracker.queue(), ['t3_a']);
 });
@@ -318,7 +342,7 @@ test('watched posts older than two days are dropped, even with no limits set', a
   assert.equal(h.store.values.has('check:lock'), false);
 });
 
-test('a run looks up at most 3,000 posts, read from the queue a page at a time', async () => {
+test('a run looks up at most 3,000 posts', async () => {
   const h = await harness([]);
   await watchMore(h, 3200);
   const result = await checkPosts(h.ports);
@@ -386,6 +410,35 @@ test('a notice interrupted partway is finished, not repeated, before the post is
     'comment t1_c2 -> t1_c3',
     'remove t3_a',
   ]);
+});
+
+test('a notice that was started is finished even if the post drops below its limit', async () => {
+  const h = await harness([post('t3_a', { score: 100 })]);
+  const remove = h.ports.remove;
+  h.ports.remove = async () => {
+    throw new Error('boom');
+  };
+  assert.equal((await checkPosts(h.ports)).failed, 1);
+
+  h.ports.remove = remove;
+  h.reddit.set('t3_a', post('t3_a', { score: 99 }));
+  assert.equal((await checkPosts(h.ports)).removed, 1);
+  assert.deepEqual(h.calls, [
+    'comment t3_a -> t1_c1',
+    'sticky t1_c1',
+    'remove t3_a',
+  ]);
+  assert.deepEqual(await h.tracker.unfinished(), []);
+});
+
+test('a removal that never returns does not keep its post at the front of the queue', async () => {
+  const h = await harness([post('t3_a', { score: 100 })]);
+  h.ports.comment = () => new Promise(() => {});
+  void checkPosts(h.ports);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  await h.tracker.add('t3_new', NOW - HOUR);
+  assert.deepEqual(await h.tracker.queue(), ['t3_new', 't3_a']);
 });
 
 test('a post the app removed is no longer watched', async () => {
