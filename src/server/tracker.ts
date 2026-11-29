@@ -20,8 +20,12 @@ export interface SortedSetPort {
 const CREATED = 'posts:created';
 // Post id -> when the app last looked at the post; 0 for never.
 const CHECKED = 'posts:checked';
+// Post id -> when the app posted the first comment of a notice on the post.
+// A post leaves when it stops being watched.
+const UNFINISHED = 'posts:unfinished';
 
-// Devvit returns at most this many members from one range read.
+// How many members one range read asks for. Devvit returns at most this many
+// from a read by score.
 const PAGE = 1000;
 
 export class Tracker {
@@ -29,18 +33,20 @@ export class Tracker {
 
   /** Starts watching a post that hasn't been checked yet. */
   async add(id: string, createdAtMs: number): Promise<void> {
-    await this.redis.zAdd(CREATED, { member: id, score: createdAtMs });
+    // The queue entry first: a post that is only queued is still looked up,
+    // and the lookup records when it was submitted.
     await this.redis.zAdd(CHECKED, { member: id, score: 0 });
+    await this.redis.zAdd(CREATED, { member: id, score: createdAtMs });
   }
 
   /** Starts watching several posts at once, none of them checked yet. */
   async addAll(ids: string[], createdAtMs: number): Promise<void> {
     if (ids.length === 0) return;
+    await this.touch(ids, 0);
     await this.redis.zAdd(
       CREATED,
       ...ids.map((id) => ({ member: id, score: createdAtMs }))
     );
-    await this.touch(ids, 0);
   }
 
   /** Records posts that were just checked, with when each was really submitted. */
@@ -68,11 +74,23 @@ export class Tracker {
     );
   }
 
+  /** Records that a notice has been started on a post. */
+  async begin(id: string, at: number): Promise<void> {
+    await this.redis.zAdd(UNFINISHED, { member: id, score: at });
+  }
+
+  /** The watched posts with a notice started on them. */
+  async unfinished(): Promise<string[]> {
+    const entries = await this.redis.zRange(UNFINISHED, 0, -1, { by: 'rank' });
+    return entries.map((entry) => entry.member);
+  }
+
   async untrack(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
-    // The checked entry goes first: a post left only in the created set is
-    // still found, and dropped, when it ages out.
+    // The created entry goes last: a post left only in that set is still
+    // found, and dropped, when it ages out.
     await this.redis.zRem(CHECKED, ids);
+    await this.redis.zRem(UNFINISHED, ids);
     await this.redis.zRem(CREATED, ids);
   }
 

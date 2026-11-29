@@ -3,17 +3,17 @@
 /**
  * The post ids in one of the original's lists of watched posts, as full ids
  * with the t3_ prefix. The original stored each list as a JSON array of ids.
- * Anything that isn't one yields no ids.
+ * Undefined when the stored value isn't such a list; entries of a list that
+ * aren't post ids are left out.
  */
-export function parseLegacyIds(raw: string | undefined): string[] {
-  if (raw === undefined) return [];
+export function parseLegacyIds(raw: string): string[] | undefined {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    return [];
+    return undefined;
   }
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value)) return undefined;
   const ids = new Set<string>();
   for (const entry of value) {
     if (typeof entry !== 'string') continue;

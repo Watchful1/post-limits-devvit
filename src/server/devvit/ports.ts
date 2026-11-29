@@ -2,9 +2,15 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { reddit, redis, settings, type Post } from '@devvit/web/server';
+import {
+  reddit,
+  redis,
+  settings,
+  type Post,
+  type Subreddit,
+} from '@devvit/web/server';
 
-import type { Ports, PostView } from '../check';
+import { removalState, type Ports, type PostView } from '../check';
 import { readConfig } from '../limits';
 import { Tracker } from '../tracker';
 
@@ -16,12 +22,7 @@ function view(post: Post): PostView {
     score: post.score,
     comments: post.numberOfComments,
     body: post.body,
-    removed:
-      post.isRemoved() ||
-      post.spam ||
-      post.removedByCategory !== undefined ||
-      // A post its author deleted has nothing left to preserve.
-      post.authorName === '[deleted]',
+    ...removalState(post.isRemoved(), post.spam, post.removedByCategory),
     stickied: post.stickied,
   };
 }
@@ -30,12 +31,14 @@ export function tracker(): Tracker {
   return new Tracker(redis);
 }
 
+/** Ports for one run of the check. */
 export function devvitPorts(): Ports {
+  let subreddit: Subreddit | undefined;
   return {
     config: async () =>
       readConfig(await settings.getAll<Record<string, unknown>>()),
     getPosts: async (postIds) => {
-      const subreddit = await reddit.getCurrentSubreddit();
+      subreddit ??= await reddit.getCurrentSubreddit();
       const things = await subreddit.getCommentsAndPostsByIds(postIds).all();
       return things
         .filter((thing): thing is Post => thing.id.startsWith('t3_'))

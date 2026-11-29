@@ -13,8 +13,24 @@ export interface PostView {
   score: number;
   comments: number;
   body: string | undefined;
+  /** Taken down by a moderator, AutoModerator or Reddit. A moderator can put it back up. */
   removed: boolean;
+  /** Deleted by its author, for good. */
+  deleted: boolean;
   stickied: boolean;
+}
+
+/** Whether a post is removed or deleted, from what Reddit reports about it. */
+export function removalState(
+  isRemoved: boolean,
+  spam: boolean,
+  removedByCategory: string | undefined
+): Pick<PostView, 'removed' | 'deleted'> {
+  const deleted = removedByCategory === 'deleted';
+  return {
+    deleted,
+    removed: !deleted && (isRemoved || spam || Boolean(removedByCategory)),
+  };
 }
 
 export interface KeyValuePort {
@@ -104,28 +120,36 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
 
     const cutoff = startedAt - WINDOW_MS;
     const elapsed = () => ports.now() - startedAt;
+    // Posts with part of a notice on them. Their removal is finished even if
+    // they have since dropped below the limit, so no notice is left half done.
+    const unfinished = new Set(await ports.tracker.unfinished());
 
     /** Checks each post, removing those at a limit. */
     const check = async (posts: PostView[]): Promise<void> => {
-      const kept: PostView[] = [];
       const gone: string[] = [];
+      const kept: PostView[] = [];
+      const due: PostView[] = [];
       for (const post of posts) {
-        if (post.removed || post.createdAtMs < cutoff) {
-          gone.push(post.id);
-          continue;
-        }
-        if (
-          (post.stickied && config.skipStickied) ||
-          !reachedLimit(post, limitsFor(post.authorName, config))
-        ) {
+        if (post.deleted || post.createdAtMs < cutoff) gone.push(post.id);
+        // A removed post stays watched: a moderator may yet approve it.
+        else if (post.removed || (post.stickied && config.skipStickied))
           kept.push(post);
-          continue;
-        }
+        else if (
+          reachedLimit(post, limitsFor(post.authorName, config)) ||
+          unfinished.has(post.id)
+        )
+          due.push(post);
+        else kept.push(post);
+      }
+      await ports.tracker.untrack(gone);
+      await ports.tracker.checked(kept, ports.now());
+
+      for (const post of due) {
         const notice = await readNotice(post.id, ports);
         if (notice.removed) {
           // Up again after this app removed it: a moderator approved it, or
           // the removal never took effect. Either way it is left alone.
-          kept.push(post);
+          await ports.tracker.checked([post], ports.now());
           if (!notice.reported) {
             console.error(
               `${post.id} is up again after this app removed it. Leaving it alone. If no moderator approved it, check the app can remove posts.`
@@ -134,22 +158,22 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
           }
         } else if (elapsed() > REMOVAL_BUDGET_MS) {
           // Left as it was, not marked as checked, so it stays at the front
-          // of the queue and the next run reaches it first.
+          // of the queue for the next run.
           result.deferred++;
         } else {
+          // To the back of the queue before the attempt, so a removal that
+          // hangs until the platform kills the run doesn't hold up the next run.
+          await ports.tracker.checked([post], ports.now());
           try {
             await removeWithNotice(post, notice, ports);
             result.removed++;
-            gone.push(post.id);
+            await ports.tracker.untrack([post.id]);
           } catch (error) {
             result.failed++;
-            kept.push(post);
             console.error(`Removing ${post.id} failed: ${String(error)}`);
           }
         }
       }
-      await ports.tracker.untrack(gone);
-      await ports.tracker.checked(kept, ports.now());
     };
 
     const waiting = await ports.tracker.queue(LOOKUPS_PER_RUN);
@@ -237,6 +261,8 @@ async function removeWithNotice(
     );
     progress = { ...progress, posted: progress.posted + 1, last: id };
     await writeNotice(post.id, progress, ports);
+    if (progress.posted === 1)
+      await ports.tracker.begin(post.id, ports.now());
   }
   await ports.remove(post.id);
   await writeNotice(post.id, { ...progress, removed: true }, ports);

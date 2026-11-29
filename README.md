@@ -41,14 +41,17 @@ checked in rotation.
 A post at or past a limit that applies to its author gets a comment with the
 post's text (several chained comments when the text is longer than one
 comment), distinguished and stickied, and is then removed. Progress is saved
-after each comment, so an interrupted removal resumes where it stopped.
+after each comment, so an interrupted removal resumes where it stopped, and
+it is finished even if the post has dropped back under the limit by then.
 
 No removal starts after 20 seconds. A post found at its limit later than that
-is left for the next run, which reaches it first.
+is left for the next run, which looks it up first.
 
 The app leaves alone:
 
-- posts already removed, or deleted by their author;
+- posts removed by a moderator, AutoModerator or Reddit, and posts their
+  author deleted. A removed post is still watched, so the limits apply if a
+  moderator approves it;
 - stickied posts, when **Ignore stickied posts** is on;
 - a post the app has removed. It is no longer watched, so a moderator's
   approval stands.
