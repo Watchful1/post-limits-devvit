@@ -2,6 +2,7 @@
   "private": true,
   "name": "post-limits",
   "version": "0.0.0",
+  "description": "Reddit moderation app that removes a post once it reaches a karma or comment limit, keeping its text in a stickied comment.",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {

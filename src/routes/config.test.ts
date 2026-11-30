@@ -71,6 +71,10 @@ test('every trigger, task and menu endpoint is served', () => {
   }
 });
 
+test('the check is scheduled every minute', () => {
+  assert.equal(config.scheduler.tasks['check-posts']?.cron, '* * * * *');
+});
+
 test('the settings read in code are exactly the settings declared', () => {
   assert.deepEqual(
     Object.keys(config.settings.subreddit).sort(),

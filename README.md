@@ -13,17 +13,19 @@ which was offered for adoption on r/Devvit.
 
 Set per subreddit, on the app's settings page:
 
-| Setting                           | Meaning                                                                                              |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Karma limit for general posts     | A post that reaches this score is removed.                                                           |
-| Comment limit for general posts   | A post that reaches this many comments, replies included, is removed.                                |
-| Throwaway username prefix         | Authors whose names start with this (any case) get the throwaway limits instead of the general ones. |
-| Karma limit for throwaway posts   | As above, for throwaway authors.                                                                     |
-| Comment limit for throwaway posts | As above, for throwaway authors.                                                                     |
-| Ignore stickied posts             | When on, a stickied post such as a megathread is never removed. Off by default.                      |
+| Setting                                         | Meaning                                                                                               |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Karma limit for general posts                   | A post that reaches this much karma is removed.                                                       |
+| Comment limit for general posts                 | A post that reaches this many comments, replies included, is removed.                                 |
+| Throwaway username prefix                       | Accounts whose names start with this (any case) get the throwaway limits instead of the general ones. |
+| Karma limit for posts from throwaway accounts   | As above, for throwaway accounts.                                                                     |
+| Comment limit for posts from throwaway accounts | As above, for throwaway accounts.                                                                     |
+| Ignore stickied posts                           | When on, a stickied post such as a megathread is never removed. Off by default.                       |
 
-An empty or zero limit means no limit. The setting names are the original
-app's, so an install that upgrades from it keeps its values.
+An empty or zero limit means no limit. So with a prefix set and both throwaway
+limits empty, posts from throwaway accounts are never removed. The setting
+names are the original app's, so an install that upgrades from it keeps its
+values.
 
 ## What it does
 
@@ -32,20 +34,20 @@ rarely change. Posts submitted before the app was installed are never touched.
 An install that upgrades from the original app carries on with the posts the
 original was watching.
 
-Every minute the app looks up the watched posts, a hundred to a request,
-taking the ones that have gone longest without a check, until it has done
-3,000 or the run is 26 seconds old. So a subreddit with up to 3,000 posts in
-two days has every one checked every minute, and a busier one has them
-checked in rotation.
+Every minute the app looks up the watched posts, taking first the ones that
+have gone longest without a check. A subreddit with a few thousand posts in
+two days has every one checked every minute, and a busier one has them checked
+in rotation.
 
-A post at or past a limit that applies to its author gets a comment with the
-post's text (several chained comments when the text is longer than one
-comment), distinguished and stickied, and is then removed. Progress is saved
-after each comment, so an interrupted removal resumes where it stopped, and
-it is finished even if the post has dropped back under the limit by then.
+A post at or past a limit that applies to its account gets a comment with the
+post's text, and is then removed. The comment is distinguished and stickied.
+A text too long for one comment continues in replies to it. Progress is saved
+after each comment, so an interrupted removal resumes where it stopped, and it
+is finished even if the post has dropped back under the limit by then.
 
-No removal starts after 20 seconds. A post found at its limit later than that
-is left for the next run, which looks it up first.
+A run that is short of time leaves the posts it found at a limit for the next
+run, which looks them up first. If Reddit refuses a removal, the run removes
+no more posts and the next run tries that post again first.
 
 The app leaves alone:
 
@@ -58,19 +60,3 @@ The app leaves alone:
 
 While the app is being tested, moderators can run the check at once from the
 subreddit menu: **Check post limits now**.
-
-## Development
-
-```sh
-npm install
-npm run verify   # type-check, lint, test, build
-npm run dev      # playtest on a test subreddit
-```
-
-The decisions live in `src/server` as pure code behind injected ports
-(`check.ts`, `legacy.ts`, `limits.ts`, `notice.ts`, `tracker.ts`) and are unit-tested without the
-platform. `src/server/devvit` holds the Devvit-backed ports.
-
-## License
-
-BSD 3-Clause License. See [LICENSE](LICENSE).

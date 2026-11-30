@@ -1,7 +1,11 @@
 // The comment left on a removed post, which keeps the post's text readable.
 
-/** Reddit's longest comment. A text post can be four times this. */
-export const MAX_COMMENT_LENGTH = 10_000;
+/**
+ * The longest comment the app posts. Reddit's limit is 10,000 characters, and
+ * the margin covers characters Reddit may count as more than one. A text post
+ * can be four times this.
+ */
+export const MAX_COMMENT_LENGTH = 9_500;
 
 const WITH_TEXT =
   'This post has reached one of our comment/karma limits. The text of the post has been preserved below.';

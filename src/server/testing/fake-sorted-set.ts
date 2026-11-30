@@ -37,7 +37,10 @@ export class FakeSortedSets implements SortedSetPort {
   ): Promise<{ member: string; score: number }[]> {
     const all = this.sorted(key);
     if (options?.by === 'score') {
-      return all.filter((entry) => entry.score >= start && entry.score <= stop);
+      // Devvit returns at most 1,000 members from a read by score.
+      return all
+        .filter((entry) => entry.score >= start && entry.score <= stop)
+        .slice(0, 1000);
     }
     return all.slice(start, stop < 0 ? all.length + stop + 1 : stop + 1);
   }

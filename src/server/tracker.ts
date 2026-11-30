@@ -20,12 +20,12 @@ export interface SortedSetPort {
 const CREATED = 'posts:created';
 // Post id -> when the app last looked at the post; 0 for never.
 const CHECKED = 'posts:checked';
-// Post id -> when the app posted the first comment of a notice on the post.
-// A post leaves when it stops being watched.
+// Post id -> when the app set out to post the first comment of a notice on
+// the post. A post leaves when it stops being watched.
 const UNFINISHED = 'posts:unfinished';
 
-// How many members one range read asks for. Devvit returns at most this many
-// from a read by score.
+// How many members one request reads or adds. Devvit returns at most this
+// many from a read by score.
 const PAGE = 1000;
 
 export class Tracker {
@@ -41,12 +41,15 @@ export class Tracker {
 
   /** Starts watching several posts at once, none of them checked yet. */
   async addAll(ids: string[], createdAtMs: number): Promise<void> {
-    if (ids.length === 0) return;
-    await this.touch(ids, 0);
-    await this.redis.zAdd(
-      CREATED,
-      ...ids.map((id) => ({ member: id, score: createdAtMs }))
-    );
+    // A page at a time, to keep each request small.
+    for (let i = 0; i < ids.length; i += PAGE) {
+      const page = ids.slice(i, i + PAGE);
+      await this.touch(page, 0);
+      await this.redis.zAdd(
+        CREATED,
+        ...page.map((id) => ({ member: id, score: createdAtMs }))
+      );
+    }
   }
 
   /** Records posts that were just checked, with when each was really submitted. */
@@ -74,7 +77,7 @@ export class Tracker {
     );
   }
 
-  /** Records that a notice has been started on a post. */
+  /** Records that a notice is being started on a post. */
   async begin(id: string, at: number): Promise<void> {
     await this.redis.zAdd(UNFINISHED, { member: id, score: at });
   }

@@ -44,20 +44,13 @@ export function devvitPorts(): Ports {
         .filter((thing): thing is Post => thing.id.startsWith('t3_'))
         .map(view);
     },
-    comment: async (parentId, text, sticky) => {
+    comment: async (parentId, text) => {
       const comment = await reddit.submitComment({
         id: parentId as `t3_${string}` | `t1_${string}`,
         text,
         runAs: 'APP',
       });
-      if (sticky) {
-        try {
-          await comment.distinguish(true);
-        } catch (error) {
-          console.error(`Stickying ${comment.id} failed: ${String(error)}`);
-        }
-      }
-      return comment.id;
+      return { id: comment.id, sticky: () => comment.distinguish(true) };
     },
     remove: (postId) => reddit.remove(postId as `t3_${string}`, false),
     store: redis,

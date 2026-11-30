@@ -26,7 +26,9 @@ export function removalState(
   spam: boolean,
   removedByCategory: string | undefined
 ): Pick<PostView, 'removed' | 'deleted'> {
-  const deleted = removedByCategory === 'deleted';
+  // Reddit reports an author's deletion under either name.
+  const deleted =
+    removedByCategory === 'deleted' || removedByCategory === 'author';
   return {
     deleted,
     removed: !deleted && (isRemoved || spam || Boolean(removedByCategory)),
@@ -47,12 +49,8 @@ export interface Ports {
   config(): Promise<Config>;
   /** Looks posts up by id in one request. Posts Reddit doesn't return are left out. */
   getPosts(postIds: string[]): Promise<PostView[]>;
-  /**
-   * Comments on a post or replies to a comment, returning the new comment's
-   * id. With `sticky`, also distinguishes the comment as a moderator's and
-   * stickies it; failing at that is logged, not thrown, since the comment exists.
-   */
-  comment(parentId: string, text: string, sticky: boolean): Promise<string>;
+  /** Comments on a post or replies to a comment. */
+  comment(parentId: string, text: string): Promise<PostedComment>;
   remove(postId: string): Promise<void>;
   store: KeyValuePort;
   tracker: Tracker;
@@ -61,14 +59,25 @@ export interface Ports {
   token(): string;
 }
 
+export interface PostedComment {
+  id: string;
+  /** Distinguishes the comment as a moderator's and stickies it. */
+  sticky(): Promise<void>;
+}
+
 export interface CheckResult {
   outcome: 'done' | 'no-limits' | 'busy';
   /** How many watched posts were looked up. */
   checked: number;
   removed: number;
   failed: number;
-  /** Posts at a limit that were found too late in the run to remove; the next run takes them. */
+  /**
+   * Posts at a limit that this run didn't try to remove, because it was short
+   * of time or Reddit had just refused a removal. The next run takes them.
+   */
   deferred: number;
+  /** True when a lookup request failed, which ends the run's lookups. */
+  lookupFailed: boolean;
   elapsedMs: number;
 }
 
@@ -99,6 +108,7 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
     removed: 0,
     failed: 0,
     deferred: 0,
+    lookupFailed: false,
     elapsedMs: 0,
   };
 
@@ -116,35 +126,48 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
     await ports.tracker.expire(startedAt - WINDOW_MS);
 
     const config = await ports.config();
-    if (isUnlimited(config)) return { ...result, outcome: 'no-limits' };
+    // Posts that may have part of a notice on them. Their removal is finished
+    // even if no limit applies to them any more, so no notice is left half done.
+    const unfinished = new Set(await ports.tracker.unfinished());
+    if (isUnlimited(config) && unfinished.size === 0)
+      return { ...result, outcome: 'no-limits' };
 
     const cutoff = startedAt - WINDOW_MS;
     const elapsed = () => ports.now() - startedAt;
-    // Posts with part of a notice on them. Their removal is finished even if
-    // they have since dropped below the limit, so no notice is left half done.
-    const unfinished = new Set(await ports.tracker.unfinished());
+    // Set when Reddit refuses a removal. The run then starts no more, so an
+    // app that can't remove posts doesn't leave a notice on every one of them.
+    let refused = false;
 
     /** Checks each post, removing those at a limit. */
     const check = async (posts: PostView[]): Promise<void> => {
       const gone: string[] = [];
       const kept: PostView[] = [];
+      const started: PostView[] = [];
       const due: PostView[] = [];
       for (const post of posts) {
         if (post.deleted || post.createdAtMs < cutoff) gone.push(post.id);
-        // A removed post stays watched: a moderator may yet approve it.
-        else if (post.removed || (post.stickied && config.skipStickied))
-          kept.push(post);
-        else if (
-          reachedLimit(post, limitsFor(post.authorName, config)) ||
-          unfinished.has(post.id)
-        )
+        else if (post.removed) {
+          if (
+            unfinished.has(post.id) &&
+            (await readNotice(post.id, ports)).removing
+          )
+            // This app's own removal, by a run that was cut short before it
+            // could record it.
+            await recordRemoved(post.id, ports);
+          // Any other removed post stays watched: a moderator may yet approve it.
+          else kept.push(post);
+        } else if (unfinished.has(post.id)) started.push(post);
+        else if (post.stickied && config.skipStickied) kept.push(post);
+        else if (reachedLimit(post, limitsFor(post.authorName, config)))
           due.push(post);
         else kept.push(post);
       }
       await ports.tracker.untrack(gone);
       await ports.tracker.checked(kept, ports.now());
 
-      for (const post of due) {
+      // Posts with a notice started go first: if Reddit is refusing removals,
+      // it refuses one of these before a notice goes on another post.
+      for (const post of [...started, ...due]) {
         const notice = await readNotice(post.id, ports);
         if (notice.removed) {
           // Up again after this app removed it: a moderator approved it, or
@@ -156,7 +179,7 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
             );
             await writeNotice(post.id, { ...notice, reported: true }, ports);
           }
-        } else if (elapsed() > REMOVAL_BUDGET_MS) {
+        } else if (refused || elapsed() > REMOVAL_BUDGET_MS) {
           // Left as it was, not marked as checked, so it stays at the front
           // of the queue for the next run.
           result.deferred++;
@@ -164,23 +187,25 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
           // To the back of the queue before the attempt, so a removal that
           // hangs until the platform kills the run doesn't hold up the next run.
           await ports.tracker.checked([post], ports.now());
-          try {
-            await removeWithNotice(post, notice, ports);
-            result.removed++;
-            await ports.tracker.untrack([post.id]);
-          } catch (error) {
-            result.failed++;
-            console.error(`Removing ${post.id} failed: ${String(error)}`);
+          const outcome = await removeWithNotice(post, notice, ports);
+          if (outcome === 'removed') result.removed++;
+          else result.failed++;
+          if (outcome === 'refused') {
+            refused = true;
+            // First in the next run, which tries it before any other post.
+            await ports.tracker.touch([post.id], 0);
           }
         }
       }
     };
 
-    const waiting = await ports.tracker.queue(LOOKUPS_PER_RUN);
+    // With no limit set, only the posts with a notice to finish.
+    const waiting = isUnlimited(config)
+      ? [...unfinished]
+      : await ports.tracker.queue(LOOKUPS_PER_RUN);
     for (let i = 0; i < waiting.length; i += LOOKUP_BATCH) {
       if (elapsed() > LOOKUP_BUDGET_MS) break;
       const ids = waiting.slice(i, i + LOOKUP_BATCH);
-      result.checked += ids.length;
       let found: PostView[];
       try {
         found = await ports.getPosts(ids);
@@ -188,9 +213,11 @@ export async function checkPosts(ports: Ports): Promise<CheckResult> {
         console.error(
           `Looking up ${ids.length} posts failed: ${String(error)}`
         );
+        result.lookupFailed = true;
         await ports.tracker.touch(ids, ports.now());
         break;
       }
+      result.checked += ids.length;
       // A post Reddit didn't return goes to the back of the queue like any other.
       const returned = new Set(found.map((post) => post.id));
       await ports.tracker.touch(
@@ -214,6 +241,8 @@ interface Notice {
   posted: number;
   /** The last comment posted, which the next one replies to. */
   last?: string;
+  /** True once every comment is posted and removing the post is all that is left. */
+  removing?: boolean;
   /** True once the post has been removed. */
   removed?: boolean;
   /** True once a post that came back after removal has been logged. */
@@ -240,32 +269,81 @@ async function writeNotice(
   });
 }
 
+/** Records that this app removed a post, and stops watching it. */
+async function recordRemoved(postId: string, ports: Ports): Promise<void> {
+  const notice = await readNotice(postId, ports);
+  await writeNotice(postId, { ...notice, removed: true }, ports);
+  await ports.tracker.untrack([postId]);
+}
+
 /**
- * Comments first, so the text is public before the post disappears. Progress
- * is saved after every comment, so a run that fails or is killed partway
- * neither repeats a comment nor removes the post with part of its text missing.
+ * Posts what is left of a post's notice. Progress is saved after every
+ * comment, so a run that fails or is killed partway doesn't repeat a comment.
  */
-async function removeWithNotice(
+async function postNotice(
   post: PostView,
   notice: Notice,
   ports: Ports
 ): Promise<void> {
   const chunks = buildNotice(post.body);
   let progress = notice;
+  // Before the first comment, so the notice is finished even if the run is
+  // killed between posting the comment and saving that it was posted.
+  if (progress.posted === 0) await ports.tracker.begin(post.id, ports.now());
   while (progress.posted < chunks.length) {
     const isFirst = progress.posted === 0 || progress.last === undefined;
-    const id = await ports.comment(
+    const comment = await ports.comment(
       isFirst ? post.id : progress.last!,
-      chunks[progress.posted]!,
-      isFirst
+      chunks[progress.posted]!
     );
-    progress = { ...progress, posted: progress.posted + 1, last: id };
+    progress = { ...progress, posted: progress.posted + 1, last: comment.id };
     await writeNotice(post.id, progress, ports);
-    if (progress.posted === 1)
-      await ports.tracker.begin(post.id, ports.now());
+    if (isFirst) {
+      try {
+        await comment.sticky();
+      } catch (error) {
+        // The comment exists, so the removal goes ahead without the sticky.
+        console.error(`Stickying ${comment.id} failed: ${String(error)}`);
+      }
+    }
   }
-  await ports.remove(post.id);
-  await writeNotice(post.id, { ...progress, removed: true }, ports);
+  if (!progress.removing)
+    await writeNotice(post.id, { ...progress, removing: true }, ports);
+}
+
+/**
+ * Comments first, so the text is public before the post disappears, and never
+ * removes a post with part of its text missing. 'refused' means Reddit turned
+ * the removal itself down.
+ */
+async function removeWithNotice(
+  post: PostView,
+  notice: Notice,
+  ports: Ports
+): Promise<'removed' | 'failed' | 'refused'> {
+  try {
+    await postNotice(post, notice, ports);
+  } catch (error) {
+    console.error(`Commenting on ${post.id} failed: ${String(error)}`);
+    return 'failed';
+  }
+  try {
+    await ports.remove(post.id);
+  } catch (error) {
+    console.error(
+      `Removing ${post.id} failed, so this run removes no more posts: ${String(error)}`
+    );
+    return 'refused';
+  }
+  try {
+    await recordRemoved(post.id, ports);
+  } catch (error) {
+    // Still watched, so the next run finds it removed and records it then.
+    console.error(
+      `${post.id} was removed, but recording that failed: ${String(error)}`
+    );
+  }
+  return 'removed';
 }
 
 export function describe(result: CheckResult): string {
@@ -280,5 +358,7 @@ export function describe(result: CheckResult): string {
   if (result.failed > 0) parts.push(`${result.failed} could not be removed.`);
   if (result.deferred > 0)
     parts.push(`${result.deferred} left for the next check to remove.`);
+  if (result.lookupFailed)
+    parts.push('Looking posts up failed partway. See the app logs.');
   return parts.join(' ');
 }
