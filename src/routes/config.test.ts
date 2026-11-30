@@ -18,8 +18,9 @@ const readJson = (path: string) =>
 interface Config {
   triggers: Record<string, string>;
   scheduler: { tasks: Record<string, { endpoint: string; cron?: string }> };
-  menu: { items: { endpoint: string }[] };
-  settings: { subreddit: Record<string, unknown> };
+  settings: {
+    subreddit: Record<string, { type: string; validationEndpoint?: string }>;
+  };
 }
 const config = readJson('devvit.json') as Config;
 
@@ -59,15 +60,34 @@ function assertServed(
   );
 }
 
-test('every trigger, task and menu endpoint is served', () => {
+test('every trigger, task and settings endpoint is served', () => {
   for (const endpoint of Object.values(config.triggers)) {
     assertServed(endpoint, '/internal/triggers', 'triggers.ts', 'triggers');
   }
   for (const { endpoint } of Object.values(config.scheduler.tasks)) {
     assertServed(endpoint, '/internal/scheduler', 'scheduler.ts', 'scheduler');
   }
-  for (const { endpoint } of config.menu.items) {
-    assertServed(endpoint, '/internal/menu', 'menu.ts', 'menu');
+  for (const { validationEndpoint } of Object.values(
+    config.settings.subreddit
+  )) {
+    if (validationEndpoint !== undefined)
+      assertServed(
+        validationEndpoint,
+        '/internal/settings',
+        'settings.ts',
+        'settings'
+      );
+  }
+});
+
+test('every limit is checked when the settings are saved', () => {
+  for (const [name, setting] of Object.entries(config.settings.subreddit)) {
+    if (setting.type !== 'number') continue;
+    assert.equal(
+      setting.validationEndpoint,
+      '/internal/settings/validate-limit',
+      name
+    );
   }
 });
 

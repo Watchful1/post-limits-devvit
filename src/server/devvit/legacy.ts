@@ -41,6 +41,13 @@ async function cancelLegacyJobs(): Promise<void> {
       );
     }
   }
+  // Every job of any kind, as a record of the schedule the upgrade left.
+  const left = (await scheduler.listJobs()).map(
+    (job) => `${job.name} (${'cron' in job ? job.cron : 'once'})`
+  );
+  console.log(
+    `Scheduled jobs after the takeover: ${left.join(', ') || 'none'}.`
+  );
 }
 
 /**

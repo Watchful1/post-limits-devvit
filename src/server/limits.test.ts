@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { isUnlimited, limitsFor, reachedLimit, readConfig } from './limits';
+import {
+  isUnlimited,
+  limitError,
+  limitsFor,
+  reachedLimit,
+  readConfig,
+} from './limits';
+
+test('2 is the lowest limit: 1 is not acted on and cannot be saved', () => {
+  assert.ok(isUnlimited(readConfig({ gKarmaLimit: 1, sCommLimit: 1.5 })));
+  assert.deepEqual(readConfig({ gKarmaLimit: 2 }).general, { karma: 2 });
+
+  for (const value of [undefined, '', 0, 2, 500]) {
+    assert.equal(limitError(value), undefined);
+  }
+  for (const value of [1, 1.5, -5, 'abc']) {
+    assert.match(limitError(value)!, /2 or more/);
+  }
+});
 
 test('unset, zero, negative and non-numeric limits mean no limit', () => {
   const config = readConfig({

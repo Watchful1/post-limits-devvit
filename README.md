@@ -22,7 +22,8 @@ Set per subreddit, on the app's settings page:
 | Comment limit for posts from throwaway accounts | As above, for throwaway accounts.                                                                     |
 | Ignore stickied posts                           | When on, a stickied post such as a megathread is never removed. Off by default.                       |
 
-An empty or zero limit means no limit. So with a prefix set and both throwaway
+An empty or zero limit means no limit, and the lowest limit is 2: a new post
+already has 1 karma. So with a prefix set and both throwaway
 limits empty, posts from throwaway accounts are never removed. The setting
 names are the original app's, so an install that upgrades from it keeps its
 values.
@@ -57,6 +58,3 @@ The app leaves alone:
 - stickied posts, when **Ignore stickied posts** is on;
 - a post the app has removed. It is no longer watched, so a moderator's
   approval stands.
-
-While the app is being tested, moderators can run the check at once from the
-subreddit menu: **Check post limits now**.

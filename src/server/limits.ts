@@ -27,11 +27,26 @@ export interface Config {
 
 export type Reason = 'karma' | 'comments';
 
-/** A limit setting as a positive number, or undefined when unset, zero or not a number. */
+/**
+ * The lowest limit the app acts on. A new post already has 1 karma, so a
+ * limit of 1 would remove every post.
+ */
+export const MIN_LIMIT = 2;
+
+/** A limit setting as a number, or undefined when unset, not a number or below the lowest limit. */
 function asLimit(raw: unknown): number | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;
   const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : undefined;
+  return Number.isFinite(value) && value >= MIN_LIMIT ? value : undefined;
+}
+
+/** Why a value can't be saved as a limit, or undefined when it can. Empty and 0 mean no limit. */
+export function limitError(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const value = Number(raw);
+  if (value === 0 || (Number.isFinite(value) && value >= MIN_LIMIT))
+    return undefined;
+  return `Enter ${MIN_LIMIT} or more, or leave empty for no limit.`;
 }
 
 function limits(karma: unknown, comments: unknown): Limits {

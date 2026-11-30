@@ -350,7 +350,7 @@ export function describe(result: CheckResult): string {
   if (result.outcome === 'no-limits')
     return 'No limits are set in the app settings, so nothing was checked.';
   if (result.outcome === 'busy')
-    return 'A check is already running. Try again in a minute.';
+    return 'Skipped a check: the one before it is still running.';
   const seconds = (result.elapsedMs / 1000).toFixed(1);
   const parts = [
     `Checked ${result.checked} posts in ${seconds}s, removed ${result.removed}.`,

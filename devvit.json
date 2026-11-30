@@ -17,28 +17,19 @@
       }
     }
   },
-  "menu": {
-    "items": [
-      {
-        "label": "Check post limits now",
-        "description": "Check recent posts against the karma and comment limits now, instead of at the next scheduled check.",
-        "location": "subreddit",
-        "forUserType": "moderator",
-        "endpoint": "/internal/menu/check-posts"
-      }
-    ]
-  },
   "settings": {
     "subreddit": {
       "gKarmaLimit": {
         "type": "number",
         "label": "Karma limit for general posts",
-        "helpText": "A post that reaches this much karma is removed, and its text is kept in a stickied comment. Leave empty or 0 for no limit."
+        "helpText": "A post that reaches this much karma is removed, and its text is kept in a stickied comment. The lowest limit is 2. Leave empty or 0 for no limit.",
+        "validationEndpoint": "/internal/settings/validate-limit"
       },
       "gCommLimit": {
         "type": "number",
         "label": "Comment limit for general posts",
-        "helpText": "A post that reaches this many comments, replies included, is removed the same way. Leave empty or 0 for no limit."
+        "helpText": "A post that reaches this many comments, replies included, is removed the same way. The lowest limit is 2. Leave empty or 0 for no limit.",
+        "validationEndpoint": "/internal/settings/validate-limit"
       },
       "startsW": {
         "type": "string",
@@ -48,12 +39,14 @@
       "sKarmaLimit": {
         "type": "number",
         "label": "Karma limit for posts from throwaway accounts",
-        "helpText": "Leave empty or 0 for no karma limit on posts from throwaway accounts."
+        "helpText": "Leave empty or 0 for no karma limit on posts from throwaway accounts.",
+        "validationEndpoint": "/internal/settings/validate-limit"
       },
       "sCommLimit": {
         "type": "number",
         "label": "Comment limit for posts from throwaway accounts",
-        "helpText": "Leave empty or 0 for no comment limit on posts from throwaway accounts. With both throwaway limits empty, posts from throwaway accounts are never removed."
+        "helpText": "Leave empty or 0 for no comment limit on posts from throwaway accounts. With both throwaway limits empty, posts from throwaway accounts are never removed.",
+        "validationEndpoint": "/internal/settings/validate-limit"
       },
       "skipStickied": {
         "type": "boolean",
